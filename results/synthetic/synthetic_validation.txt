@@ -1,0 +1,32 @@
+======================================================================
+SYNTHETIC OCR VALIDATION
+======================================================================
+
+METRIC COMPARISON  (real usable train pairs  vs  synthetic)
+                                        REAL     SYNTHETIC
+  pairs compared                      42,325        31,000   
+  CER mean                             0.166         0.161   
+  CER median                           0.125         0.111   <- real right-skewed?
+  substitution %                        36.9          42.1   
+  deletion %                            50.2          44.0   
+  insertion %                           13.0          14.0   
+  error-run mean len                    1.88          1.60   
+  isolated errors (len 1) %             67.0          65.6   
+  bursts >=3 chars %                    15.8          13.9   <- key independence test
+  ref length median                       42            41   
+
+FLAGS
+  none — synthetic distribution is within tolerance on all four axes.
+
+SUBSTITUTION-TABLE COVERAGE
+  substitution pairs listed          : 30
+  distinct ref chars that CAN confuse : 13  (אבדהויכלמנערת)
+  -> every other character can only be deleted or trigger an insertion,
+     never mis-read as a different letter. Real OCR confuses the whole alphabet.
+
+STATS-SOURCE LEAKAGE CHECK
+  error tables were computed over total_pairs = 74,245
+  if that figure includes val+test, the noise model leaks held-out
+  error characteristics into synthetic TRAIN data. Recompute on train only.
+
+Saved figure -> synthetic_validation.png
