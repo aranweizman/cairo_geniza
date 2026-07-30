@@ -1,0 +1,28 @@
+==============================================================
+OCR POST-CORRECTION — EVALUATION
+==============================================================
+provider: anthropic   model: claude-sonnet-4-6
+fragments: 402   lines scored: 5,700
+
+                           RAW OCR       MODEL         Δ
+mean CER                     0.149       0.145    +0.004
+mean WER                     0.373       0.346    +0.028
+
+CER improvement 95% CI (bootstrap): [+0.003, +0.004]  (significant IMPROVEMENT — CI above 0)
+
+Per-line effect of correction:
+  improved :  1,211  ( 21.2%)
+  unchanged:  3,959  ( 69.5%)
+  WORSENED :    530  (  9.3%)   <- over-correction / hallucination
+
+By OCR difficulty (raw-CER band):
+  band             n   raw CER     model        Δ  worsened%
+  0.00-0.10     2756     0.041     0.038   +0.003       8.0%  <- helps
+  0.10-0.30     2107     0.178     0.172   +0.005      11.0%  <- helps
+  0.30+          837     0.431     0.427   +0.004       9.4%  <- helps
+
+VERDICT: claude-sonnet-4-6 BEATS raw OCR.
+
+Saved line_results.csv, divergences.csv (top 300 for audit)
+Saved divergence_audit_claude-sonnet-4-6_hints_shot3.csv (60 lines to label by hand)
+Saved gemini_eval_claude-sonnet-4-6_hints_shot3.png
