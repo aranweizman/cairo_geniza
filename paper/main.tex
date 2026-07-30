@@ -1,0 +1,190 @@
+\pdfoutput=1
+
+\documentclass[11pt]{article}
+
+\usepackage[final]{ACL2023}
+
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[capitalize]{cleveref}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+% \usepackage{inconsolata}  % optional; omit if not available in the build environment
+\usepackage{graphicx}
+\usepackage{booktabs}
+
+\title{Post-OCR Error Correction for Cairo Genizah Judeo-Arabic Fragments with ByT5}
+
+\author{
+Avigail Baruchin \\ {\scriptsize\texttt{avigail.baruchin@mail.huji.ac.il}} \And
+Aran Weizman \\ {\scriptsize\texttt{aran.weizman@mail.huji.ac.il}} \And
+Noam Kashi \\ {\scriptsize\texttt{noam.kashi@mail.huji.ac.il}}
+}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+The Cairo Genizah comprises roughly 400{,}000 Jewish manuscript fragments dating from the 9th to the 19th centuries. Written primarily in Judeo-Arabic (Arabic in Hebrew script), the collection is a major resource for studying medieval and early modern Jewish communities in the Middle East. Although OCR has previously been applied to these manuscripts, the resulting transcriptions remain too noisy for direct research use, and, to our knowledge, no OCR post-correction system exists for Judeo-Arabic. To address the issue, in this work we fine-tuned ByT5, a byte-level tokenizer-free model, for line-level OCR post-correction using aligned OCR output and expert manual transcriptions. Our best model, trained with a confidence-weighted loss after filtering likely misaligned training pairs, reduces character error rate (CER) from 0.210 to 0.199 and word error rate (WER) from 0.424 to 0.412. A model-capacity ablation comparing byt5-small and byt5-base, together with a stratified error analysis, suggests that training data quality is a greater bottleneck than model capacity: the model consistently corrects cleaner OCR output but often defaults to copying highly noisy inputs. A comparison with prompted large language models supports the same conclusion: although the best prompted model achieved slightly lower WER, it did not improve CER.
+\end{abstract}
+
+\section{Introduction}
+Despite the Cairo Genizah's importance as a research resource, OCR transcriptions remain too noisy for reliable downstream analysis. A recent OCR effort released through the MiDRASH project~\cite{midrash2025} significantly improved digitization of the collection but is still far from providing scholars with usable digitalized fragments as it contains frequent character- and word-level errors. The MiDRASH authors themselves describe the released OCR as a preliminary resource, noting remaining segmentation, reading-order, and text-recognition errors. We therefore combined MiDRASH OCR output with expert manual transcriptions from the Princeton Geniza Project (PGP) to train a post-OCR correction model. The expert transcriptions serve as ground-truth targets, enabling the model to learn corrections that bring OCR output closer to manually verified text.
+
+\section{Data}
+
+\subsection{Alignment}
+\label{sec:alignment}
+Building training pairs required aligning each MiDRASH OCR fragment to its PGP expert transcription. We did this in two stages. First, at the fragment level, we matched OCR scans to PGP transcriptions by normalizing and comparing library shelfmarks (e.g., ``T-S K15.96''); the main difficulty is inconsistent shelfmark formatting across the two sources. Because PGP transcribes only one physical side of a fragment (recto or verso), we further restricted each match to the corresponding OCR page. Second, within each matched fragment, we aligned the text at the line level using dynamic programming over character edit distance, pairing every OCR line with its closest reference line and recording each pair's CER as an alignment-quality score; these per-pair scores define the confidence labels used in \Cref{sec:datasets}.
+
+Line-level dynamic programming breaks down when the OCR and reference line orderings diverge substantially, leaving some fragments with no usable pairs. For these we applied an anchor-and-slice recovery step: distinctive words occurring in both texts serve as fixed anchor points, and the spans between consecutive anchors are aligned independently, recovering several thousand pairs that would otherwise be discarded.
+
+\subsection{Datasets}
+\label{sec:datasets}
+The Cairo Genizah contains fragments in multiple languages, including Hebrew, Aramaic, Greek, Judeo-Arabic, and others. We restricted our experiments to Judeo-Arabic, both because it constitutes the majority of the collection and to keep the scope of the project manageable. After aligning OCR output with expert transcriptions at the line level (\Cref{sec:alignment}), we obtained a primary dataset of 74{,}245 (OCR, reference) line pairs stored in \texttt{aligned\_pairs.csv}. Each pair is assigned one of three alignment-confidence labels based on its CER (high: CER $<$ 0.2, medium: CER $<$ 0.5, low: CER $\geq$ 0.5). Train, validation, and test (8:1:1) splits are assigned at the fragment level to prevent data leakage.
+
+Manual inspection of roughly 200 sampled pairs, using a dedicated line-by-line viewer, revealed that the low-confidence bucket (21.8\% of all pairs) contained two distinct phenomena: genuinely noisy OCR of the correct line, and occasional upstream fragment-level misalignments producing unrelated OCR and reference text. These misalignments are consistent with known limitations of the upstream MiDRASH OCR, such as incorrect reading order (left region preceding right), ignored vertical text, capture of only the outer regions in images with several parallel text columns, and weaker recognition of Arabic than of Hebrew script~\cite{midrash2025}. Because misaligned pairs provide supervision the model cannot meaningfully learn from, we constructed a filtered version of the dataset (\texttt{aligned\_pairs\_high.csv}) by removing fragments for which at least 50\% of their lines were labeled as low confidence. This filtering removed 17.5\% of fragments (13.4\% of all lines).
+
+To further increase the amount of training data and investigate the effect of synthetic OCR noise, we generated two additional datasets (\texttt{synthetic\_pairs.csv} and \texttt{synthetic\_pairs\_v3.csv}) by corrupting clean PGP reference lines with a noise model estimated from the real alignments---a full character confusion matrix with per-character deletion and insertion rates and error clustering; the \texttt{v3} variant additionally injects word merges and splits and character transpositions under a recoverability cap (\Cref{app:synth}). \Cref{tab:baselines} reports the raw OCR error rates for each dataset, which serve as the uncorrected OCR baselines throughout our experiments.
+
+\section{Methods}
+\label{sec:methods}
+Byte-level and LLM-based methods have repeatedly outperformed subword approaches on post-OCR correction in other low-resource and historical settings: Sanskrit~\cite{maheshwari2022sanskrit}, Portuguese handwriting~\cite{araujo2024proposal}, old Greek~\cite{evaggelatos2025greek}, and an eight-language comparison~\cite{guan2024synthetic}. Motivated by this, we fine-tuned ByT5~\cite{xue2022byt5}, a byte-level, tokenizer-free variant of T5~\cite{raffel2020t5}: an encoder-decoder transformer operating directly on raw UTF-8 bytes, which avoids the out-of-vocabulary and poor-subword-segmentation problems a standard tokenizer would face on a low-resource script such as Hebrew-script Judeo-Arabic.
+
+All experiments fine-tune \texttt{google/byt5-small} (300M params) unless noted, with greedy decoding at training-time evaluation and beam search (width 8) at final test time; CER/WER are computed corpus-level via \texttt{jiwer}. Two initial runs (byt5-small and byt5-base) on the raw, unfiltered data with a flat learning rate (2e-4, no warmup) only marginally beat the do-nothing baseline (CER 0.286 and 0.287 vs.\ 0.295) and were statistically indistinguishable from each other despite a $\sim$2x parameter difference---an early signal the bottleneck was data quality, not model capacity.
+
+From there, we iteratively refined the training procedure: (1) introducing training-stability improvements (lower learning rate and warmup) on the fragment-filtered dataset, yielding the first model to outperform the baseline; (2) prepending the previous OCR line as additional context, which underperformed, suggesting the model lacked sufficient incentive to attempt corrections, rather than lacking contextual information; (3) oversampling medium- and low-confidence examples by a factor of two, which reduced the model's tendency to simply copy the input but did not improve overall CER; (4) applying a per-token, edit-magnitude-weighted loss on top of oversampling, which hurt performance rather than improving it; (5) replacing the token-level weighting with a per-\emph{example} confidence-weighted loss (high = 1.0, medium = 0.5, low = 0.2, synthetic = 0.8), which yielded our best-performing configuration; (6) applying the same confidence-weighted loss to the full unfiltered dataset augmented with synthetic data, testing whether increased (albeit noisier) training data could substitute for dataset filtering; and (7) performing a model-capacity ablation by re-running the best training recipe with \texttt{byt5-base}. Finally, we evaluated confidence-gated decoding, falling back to the original OCR output whenever the beam-search sequence log-probability fell below a percentile threshold tuned on the validation set.
+
+Beyond fine-tuning, we ran two auxiliary lines of experiments that we report only briefly here: warm-starting and reranking with a Judeo-Arabic masked language model (JABERT; \Cref{app:jabert}), and training-free post-correction with prompted large language models (\Cref{app:llm}).
+
+\section{Results}
+Data curation and a stable training recipe produce a modest but consistent improvement over the uncorrected OCR baseline: confidence-weighted loss on curated data is our best configuration overall (test CER 0.199, a 5.2\% relative reduction from baseline; \Cref{tab:results}). Doubling model capacity (byt5-base) with an identical recipe produced statistically indistinguishable results (CER 0.205 vs.\ 0.206), ruling out model size as the limiting factor. Training on the full unfiltered data plus synthetic augmentation instead performed clearly worse (CER 0.278) regardless of which synthetic set was used, indicating raw data volume does not substitute for alignment quality.
+
+A stratified breakdown by alignment-confidence bucket shows the gains are concentrated where the task is already easy: CER tracks the baseline for high-confidence lines, but the model never turns unrelated or heavily garbled low-confidence input into usable text. A per-line outcome classification (\Cref{fig:outcomes}) shows the model leaves 83.6\% of test lines unchanged despite errors, attempting corrections on only 6.9\% of lines overall---mostly helpful where attempted, but genuine full fixes remain rare. Two additional approaches also failed to improve performance: reranking beam candidates with JABERT traded faithfulness for generic fluency, and a JABERT-warm-started encoder-decoder failed to converge within budget (\Cref{app:jabert}). Confidence-gated decoding produced only a marginal improvement (CER 0.2988 $\rightarrow$ 0.2980, 1{,}036/7{,}177 lines gated)---much smaller than on validation, suggesting limited generalization.
+
+As a training-free point of comparison, we also evaluated prompted large language models as post-correctors on the same filtered test set (\Cref{app:llm}). Only Claude Sonnet 4.6 improved over raw OCR (CER 0.210 $\rightarrow$ 0.206), surpassing our fine-tuned ByT5 on WER (0.398 vs.\ 0.412) but still remaining behind on CER (0.206 vs.\ 0.199); a smaller free model left the text unchanged and a lightweight model degraded it. This mirrors our ByT5 findings and reinforces that alignment and data signal quality, not modeling approach or capacity, are likely the primary bottleneck.
+
+\section{Conclusion}
+A curated, confidence-weighted training signal outperformed both a larger model and additional unfiltered data, but the model remained conservative: it primarily corrected lines already close to the expert transcription while leaving the hardest, most valuable cases largely unchanged. Since neither increased model capacity, synthetic data augmentation, nor prompted LLMs substantially improved this ceiling, further architectural changes alone appear unlikely to yield significant gains. Instead, our results suggest that improving the quality of low-confidence alignments, and thereby strengthening the training signal, is the most promising direction for future work and research efforts.
+
+\section*{Limitations}
+Our gains are modest in absolute terms and concentrated on already-clean lines, while the hardest low-confidence inputs remain largely uncorrected. Both training and evaluation rely on the PGP transcriptions, so CER and WER penalize any divergence from them, even when the model produces a plausible alternative reading. We have not yet manually assessed how much of the LLMs' apparent over-correction reflects genuine errors versus legitimate variant readings. The LLM comparison is limited to single temperature-0 runs with a fixed prompt and should therefore be viewed as indicative rather than exhaustive. Finally, the quality ceiling is largely set upstream: residual OCR errors such as incorrect reading order, dropped parallel text regions, and weaker Arabic-script recognition~\cite{midrash2025} limit what any post-correction model trained on this data can achieve. Addressing these upstream OCR and alignment issues is likely to yield further improvements toward producing high-quality OCR transcriptions of the Cairo Genizah fragments.
+
+\clearpage
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Dataset (no correction)} & \textbf{n} & \textbf{CER} & \textbf{WER} \\
+\midrule
+aligned\_pairs.csv (test) & 7{,}177 & 0.295 & 0.513 \\
+aligned\_pairs\_high.csv (test) & 5{,}978 & 0.210 & 0.424 \\
+synthetic\_pairs.csv & 31{,}000 & 0.159 & 0.456 \\
+synthetic\_pairs\_v3.csv & 40{,}000 & 0.219 & 0.595 \\
+\bottomrule
+\end{tabular}
+\caption{Do-nothing (raw OCR vs.\ reference) baseline error rates for every dataset used in training or evaluation. \emph{n} is line count; CER/WER are corpus-level.}
+\label{tab:baselines}
+\end{table}
+
+\begin{table}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Model / data} & \textbf{CER} & \textbf{WER} & \textbf{EM} \\
+\midrule
+byt5-small, baseline (unfilt.) & 0.286 & 0.504 & 9.5\% \\
+byt5-base, baseline (unfilt.) & 0.287 & 0.504 & 9.6\% \\
+byt5-small, stability fixes (filt.) & 0.206 & 0.417 & 11.1\% \\
+byt5-small, +oversampling (filt.) & 0.208 & 0.412 & 11.4\% \\
+byt5-small, +token-wt.\ loss (filt.) & 0.265 & 0.512 & 10.1\% \\
+\textbf{byt5-small, conf.-weighted (filt.)} & \textbf{0.199} & \textbf{0.412} & -- \\
+byt5-base, stability fixes (filt.) & 0.205 & 0.417 & 11.1\% \\
+byt5-small, conf.-wt., +synth.\ v1 (unfilt.) & 0.278 & 0.496 & 9.5\% \\
+byt5-small, conf.-wt., +synth.\ v3 (unfilt.) & 0.278 & 0.497 & 9.5\% \\
+\bottomrule
+\end{tabular}
+\caption{Test-set CER / WER / exact-match (EM) across the full run progression, all byt5-small unless noted, all corpus-level, plain beam search (width 8). \emph{filt.} = trained on \texttt{aligned\_pairs\_high.csv} (baseline CER 0.210, WER 0.424); \emph{unfilt.} = \texttt{aligned\_pairs.csv} (baseline CER 0.295, WER 0.513) -- see \Cref{tab:baselines}.}
+\label{tab:results}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{outcome_chart.pdf}
+\caption{Per-line outcome classification for the best model (confidence-weighted, filtered data) on the full 7{,}177-line test set. The model leaves the large majority of lines unchanged; genuine full corrections are rare.}
+\label{fig:outcomes}
+\end{figure}
+
+\clearpage
+
+\bibliography{bib}
+\bibliographystyle{acl_natbib}
+
+\appendix
+
+\section{Synthetic OCR Noise Generation}
+\label{app:synth}
+We generate synthetic (OCR, reference) pairs by corrupting clean PGP reference lines with a data-driven noise model estimated from the real training alignments: a full character confusion matrix together with per-character deletion and insertion rates. \texttt{synthetic\_pairs.csv} (31{,}000 pairs) applies these operations independently per character, with per-line corruption intensity calibrated by binary search so that the induced CER distribution matches the real one; a two-state ``burst'' process makes errors cluster across adjacent characters, as in real OCR. \texttt{synthetic\_pairs\_v3.csv} (40{,}000 pairs) is a higher-noise variant that additionally models word merges and splits (space deletion/insertion) and adjacent-character transpositions, flattens the confusion weights so rarer substitutions remain represented, and generates in three modes (substitution-heavy, segmentation-heavy, and mixed) under a recoverability cap (CER $\leq$ 0.45 and a bounded output/reference length ratio) so that every pair stays reconstructable. \Cref{fig:synth} compares the synthetic and real error distributions; raw-OCR baselines for both sets are reported in \Cref{tab:baselines}. Neither synthetic set improved the fine-tuned model (\Cref{tab:results}), indicating that added noisy volume does not substitute for alignment quality.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{synthetic_validation.png}
+\caption{Synthetic (\texttt{synthetic\_pairs.csv}) vs.\ real OCR errors on four axes: CER distribution, edit-operation mix, error-run length (burstiness), and reference line length.}
+\label{fig:synth}
+\end{figure}
+
+\section{JABERT Experiments}
+\label{app:jabert}
+We additionally experimented with JABERT, a BERT-style masked language model pretrained on Judeo-Arabic, in two roles. First, as a reranker: we rescored the ByT5 beam candidates by JABERT masked-LM likelihood, which traded faithfulness for generic fluency and did not improve CER. Second, in a warm-started sequence-to-sequence configuration, we initialized both the encoder and decoder from JABERT and trained on the filtered high-confidence pairs. Within our compute budget (5 epochs, a single T4 GPU) this model did not converge: test CER remained near 0.70 and was essentially constant regardless of input OCR quality, indicating that the decoder generated text independently of the encoder (the cross-attention did not train). We attribute this to an undertrained large, randomly-initialized cross-attention stack rather than to the data.
+
+\section{Training-Free LLM Post-Correction}
+\label{app:llm}
+As a complementary, training-free comparison, we evaluated general-purpose LLMs as OCR post-correctors. Each fragment was sent to the model as a single numbered block of lines (fragment-level context), and the returned lines were scored one-to-one against PGP on the \texttt{aligned\_pairs\_high} test set (5{,}978 lines, corpus-level, identical to \Cref{tab:baselines,tab:results}). The prompt was developed on a held-out subset in a \emph{few-shot} (not zero-shot) setting: a conservative, domain-primed instruction, plus an inverted form of our measured OCR confusion table, plus three in-context correction examples drawn only from the training split. Adding the confusion-table hints reduced the over-correction rate from 23.6\% to 17.9\% in an A/B comparison; the Hebrew-script portions of the prompt and example corrections are shown in \Cref{fig:prompt,fig:llmex}.
+
+Under an identical protocol (\Cref{tab:llm}, \Cref{fig:llm}), Gemini Flash-Lite significantly increased CER; Claude Haiku 4.5 was statistically unchanged (per-line CER-change 95\% CI includes zero); and Claude Sonnet 4.6 produced a small but significant CER reduction (95\% CI $[+0.003,+0.004]$) and a larger WER reduction, improving lines across all three confidence buckets. Notably, Sonnet---with no task-specific training---surpassed our fine-tuned ByT5 on WER (0.398 vs.\ 0.412), while ByT5 retained the edge on CER (0.199 vs.\ 0.206). Capability, not the post-correction framing, determined whether the approach helped.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lrrr}
+\toprule
+\textbf{System} & \textbf{CER} & \textbf{WER} & \textbf{Wors.} \\
+\midrule
+Raw OCR (baseline) & 0.210 & 0.424 & -- \\
+Gemini Flash-Lite & 0.216 & 0.413 & 22.3\% \\
+Claude Haiku 4.5 & 0.210 & 0.419 & 6.4\% \\
+Claude Sonnet 4.6 & \textbf{0.206} & \textbf{0.398} & 8.8\% \\
+ByT5 (best; \Cref{tab:results}) & 0.199 & 0.412 & -- \\
+\bottomrule
+\end{tabular}
+\caption{Training-free LLM post-correction on the \texttt{aligned\_pairs\_high} test set (5{,}978 lines, corpus-level). \emph{Wors.} is the share of scored lines whose CER increased after correction.}
+\label{tab:llm}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{llm_comparison_appendix.pdf}
+\caption{CER and WER for raw OCR, the three prompted LLMs, and the best ByT5 model, on the \texttt{aligned\_pairs\_high} test set. Dashed line = raw-OCR baseline.}
+\label{fig:llm}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{prompt_hebrew_parts.png}
+\caption{Hebrew-script portions of the LLM prompt: the OCR confusion hints and the three in-context examples appended to the English instruction.}
+\label{fig:prompt}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{llm_examples.png}
+\caption{Representative corrections by Claude Sonnet 4.6 (OCR input, model output, and PGP gold).}
+\label{fig:llmex}
+\end{figure}
+
+\end{document}
