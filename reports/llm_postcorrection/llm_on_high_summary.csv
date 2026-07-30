@@ -1,0 +1,4 @@
+model,n,cer_raw,cer_model,cer_delta,wer_raw,wer_model,wer_delta,improved_pct,worsened_pct,perline_cer_delta_CI
+Gemini Flash-Lite,5978,0.21,0.216,-0.006,0.424,0.413,0.01,14.5,22.3,"[-0.0093,-0.0070]"
+Claude Haiku 4.5,5978,0.21,0.21,0.0,0.424,0.419,0.005,7.4,6.4,"[-0.0007,+0.0004]"
+Claude Sonnet 4.6,5978,0.21,0.206,0.004,0.424,0.398,0.026,20.2,8.8,"[+0.0031,+0.0044]"
