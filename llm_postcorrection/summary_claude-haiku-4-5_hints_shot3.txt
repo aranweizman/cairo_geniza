@@ -1,0 +1,29 @@
+==============================================================
+OCR POST-CORRECTION — EVALUATION
+==============================================================
+provider: anthropic   model: claude-haiku-4-5
+fragments: 402   lines scored: 5,700
+
+                           RAW OCR       MODEL         Δ
+mean CER                     0.149       0.149    -0.000
+mean WER                     0.373       0.369    +0.004
+
+CER improvement 95% CI (bootstrap): [-0.001, +0.000]  (not significant — CI includes 0)
+
+Per-line effect of correction:
+  improved :    427  (  7.5%)
+  unchanged:  4,896  ( 85.9%)
+  WORSENED :    377  (  6.6%)   <- over-correction / hallucination
+
+By OCR difficulty (raw-CER band):
+  band             n   raw CER     model        Δ  worsened%
+  0.00-0.10     2756     0.041     0.041   -0.001       5.5%
+  0.10-0.30     2107     0.178     0.178   -0.000       8.0%
+  0.30+          837     0.431     0.430   +0.001       6.8%  <- helps
+
+[!] 11/402 fragments returned a wrong line count (those lines fell back to raw OCR — check the prompt).
+VERDICT: claude-haiku-4-5 does NOT beat raw OCR.
+
+Saved line_results.csv, divergences.csv (top 300 for audit)
+Saved divergence_audit_claude-haiku-4-5_hints_shot3.csv (60 lines to label by hand)
+Saved gemini_eval_claude-haiku-4-5_hints_shot3.png
