@@ -1,0 +1,28 @@
+==============================================================
+GEMINI OCR POST-CORRECTION — EVALUATION
+==============================================================
+fragments: 402   lines scored: 5,685
+
+                           RAW OCR      GEMINI         Δ
+mean CER                     0.148       0.157    -0.009
+mean WER                     0.372       0.363    +0.010
+
+CER improvement 95% CI (bootstrap): [-0.010, -0.007]  (significant DEGRADATION — CI below 0: correction makes it WORSE)
+
+Per-line effect of correction:
+  improved :    865  ( 15.2%)
+  unchanged:  3,495  ( 61.5%)
+  WORSENED :  1,325  ( 23.3%)   <- over-correction / hallucination
+
+By OCR difficulty (raw-CER band):
+  band             n   raw CER    Gemini        Δ  worsened%
+  0.00-0.10     2754     0.041     0.048   -0.008      21.8%  <- hurts
+  0.10-0.30     2101     0.178     0.187   -0.010      26.1%  <- hurts
+  0.30+          830     0.430     0.439   -0.009      21.2%  <- hurts
+
+[!] 1/402 fragments returned a wrong line count (those lines fell back to raw OCR — check the prompt).
+VERDICT: Gemini does NOT beat raw OCR.
+
+Saved line_results.csv, divergences.csv (top 300 for audit)
+Saved divergence_audit_hints_shot3.csv (60 lines to label by hand)
+Saved gemini_eval_hints_shot3.png
