@@ -3,7 +3,7 @@ ocr_dataset/
 *.csv
 ocr_eval_data.json
 
-# LLM eval caches / raw predictions (regenerable via src/llm_eval scripts)
+# LLM eval caches / raw predictions (regenerable via src/llm_eval metadata)
 gemini_eval/
 *.jsonl
 
