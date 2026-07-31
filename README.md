@@ -1,47 +1,67 @@
-# Judeo-Arabic OCR Post-Correction — Noam's contributions
+# Cairo Genizah Judeo-Arabic OCR Post-Correction
 
-This bundle contains the alignment/synthetic-data/LLM/JABERT work and the merged
-paper draft. Folder guide:
+Post-OCR error correction for Cairo Genizah Judeo-Arabic fragments. We align
+MiDRASH OCR output to Princeton Geniza Project (PGP) expert transcriptions and
+train / prompt models to correct the OCR. The pipeline covers data alignment,
+manual quality review, synthetic data generation, model training (ByT5 and a
+JABERT encoder-decoder), and training-free LLM post-correction, plus the paper
+and its figures.
 
-## paper/
-The full merged LaTeX paper (colleague's ByT5 draft + my additions: the Alignment
-subsection, synthetic-data description, MiDRASH-limitations note, brief JABERT/LLM
-mentions, a Limitations section, and Appendices A–C with figures).
-- `main.tex` — merged source (compiles with pdflatex; colleague's text kept verbatim).
-- `main.pdf` — compiled result (6 pages: 3-page body + tables + refs + appendices).
-- figures: `outcome_chart.pdf` (colleague's), `llm_comparison_appendix.pdf`,
-  `synthetic_validation.png`, `prompt_hebrew_parts.png`, `llm_examples.png`.
-- `acl2023.sty`, `acl_natbib.bst`, `bib.bib` — build files.
-- To build: put everything in one folder and run pdflatex → bibtex → pdflatex ×2.
+## Repository layout
 
-## code/
-- `synthetic_ocr_generator_v2.py` — distribution-faithful synthetic noise generator
-  (produces synthetic_pairs.csv).
-- `synthetic_ocr_generator_v3.py` — higher-noise, high-signal variant
-  (word merge/split, transpositions; produces synthetic_pairs_v3.csv).
-- `validate_synthetic.py` — compares synthetic vs real error distributions.
-- `gemini_ocr_correct.py` — LLM post-correction + evaluation harness
-  (Gemini/Anthropic via --provider; fragment-level correction, line-level scoring,
-  CER/WER, stratification, divergence audit).
-- `rescore_llm_on_high.py` — re-scores cached LLM outputs on the aligned_pairs_high
-  test set (corpus-level) so numbers match the paper's Tables 1–2.
-- `plot_llm_appendix.py`, `render_hebrew_figures.py` — appendix figures.
+```
+paper/                     LaTeX source, figures, and compiled PDF of the write-up
+src/
+  preprocessing/           Alignment and dataset construction
+    build_ocr_dataset.py     Fragment matching (shelfmark normalization) + assembly
+    rebuild_ocr.py           Correct recto/verso page selection per fragment
+    pipeline.py              Text cleaning + line-level DP (edit-distance) alignment, per-pair CER
+    anchor_rescue.py         Anchor-and-slice recovery for fragments DP fails on
+    merge_rescue.py          Merge rescued pairs back into the main dataset
+  review/                  Manual alignment-quality review tooling
+    sample_review.py         Sample pairs across fragments for inspection
+    build_review_html.py     Interactive HTML viewer (OCR vs reference, CER)
+    build_ocr_review*.py     Successive versions of the review / error-analysis report
+  synthetic/               Synthetic (OCR, reference) pair generation
+    synthetic_ocr_generator.py     v1 (reads ocr_eval_data.json error stats)
+    synthetic_ocr_generator_v2.py  Distribution-faithful (full confusion matrix, burst clustering)
+    synthetic_ocr_generator_v3.py  High-signal (word merge/split, transpositions, modes)
+    validate_synthetic.py          Compare synthetic vs real error distributions
+  jabert/                  JABERT encoder-decoder experiments (auxiliary; see paper App. B)
+    train.py, dataset.py, evaluate.py, gpu_history.py
+    jabert_ocr_kaggle.ipynb, jabert_ocr_colab.ipynb
+  llm_postcorrection/      Training-free LLM post-correction + evaluation
+    gemini_ocr_correct.py    Harness: --provider gemini|anthropic, fragment-level correction,
+                             line-level CER/WER, stratification, divergence audit
+    rescore_llm_on_high.py   Re-score cached outputs on aligned_pairs_high (corpus-level)
+  paper-figures/           Figure generation for the paper
+    plot_llm_appendix.py, render_hebrew_figures.py
+  metadata/                Corpus metadata enrichment and EDA
+reports/                   Generated result summaries, plots, and audit files
+```
 
-## data/
-- `synthetic_pairs.csv` (31,000 pairs), `synthetic_pairs_v3.csv` (40,000 pairs).
+## Data (not tracked)
 
-## results/
-- `llm_on_high_summary.csv` — the paper-consistent LLM numbers (aligned_pairs_high).
-- `summary_*.txt` — per-model evaluation reports (Gemini, Claude Haiku, Claude Sonnet).
-- `line_results_claude-sonnet-4-6_hints_shot3.csv` — per-line Sonnet outputs.
-- `divergence_audit_claude-sonnet-4-6_hints_shot3.csv` — 60 lines sampled for the
-  (still pending) manual hallucination-vs-variant audit.
-- `synthetic_validation.png` / `.txt` — synthetic-vs-real validation.
+Large / regenerable files are git-ignored (see `.gitignore`): aligned pair CSVs
+(`aligned_pairs.csv`, `aligned_pairs_high.csv`), synthetic sets
+(`synthetic_pairs*.csv`), error statistics (`ocr_eval_data.json`), model
+checkpoints, and LLM evaluation caches (`gemini_eval/`, `*.jsonl`). The scripts
+regenerate these from the source OCR and PGP transcriptions.
 
-## reports/
-- `gemini_postcorrection_summary.md`, `llm_ocr_report.docx` — narrative write-ups of
-  the LLM experiments.
+## Setup
 
-Note: the LLM results are single, temperature-0 runs with a fixed few-shot prompt.
-Claude Sonnet 4.6 is the only model that beat raw OCR (CER 0.210→0.206; WER
-0.424→0.398, beating ByT5 on WER); Haiku was neutral; Gemini Flash-Lite degraded.
+```
+pip install -r requirements.txt
+# For JABERT training (src/jabert) also: pip install transformers datasets torch accelerate jiwer
+```
+
+LLM post-correction needs `GEMINI_API_KEY` or `ANTHROPIC_API_KEY`
+(see `src/llm_postcorrection/gemini_ocr_correct.py`).
+
+## Pipeline order
+
+1. `src/preprocessing` -> build aligned pairs.
+2. `src/review` -> inspect alignment quality (motivates confidence filtering).
+3. `src/synthetic` -> optional augmentation.
+4. model training (ByT5; `src/jabert` for the JABERT variant).
+5. `src/llm_postcorrection` -> training-free LLM comparison.
